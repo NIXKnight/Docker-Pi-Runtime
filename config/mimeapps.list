@@ -1,0 +1,9 @@
+[Default Applications]
+x-scheme-handler/http=chromium.desktop;
+x-scheme-handler/https=chromium.desktop;
+text/html=chromium.desktop;
+application/xhtml+xml=chromium.desktop;
+
+# Debian's Chromium launcher does not declare the standard XHTML MIME type.
+[Added Associations]
+application/xhtml+xml=chromium.desktop;

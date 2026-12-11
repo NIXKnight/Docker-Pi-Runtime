@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const requiredPackages = [
+  { name: "pi-mcp-adapter", source: "npm:pi-mcp-adapter" },
+  { name: "pi-schedule-prompt", source: "npm:pi-schedule-prompt" },
+];
+const disabledBuiltin = "-builtin:mcp";
+const agentDir = path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"));
+const piHome = path.dirname(agentDir);
+const settingsPath = path.join(agentDir, "settings.json");
+
+process.umask(0o077);
+
+function fail(message) {
+  console.error(`pi-init: ${message}`);
+  process.exit(1);
+}
+
+function ensurePrivateDirectory(directory) {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(directory);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) fail("Pi home contains an unsafe directory path");
+  fs.chmodSync(directory, 0o700);
+}
+
+function readSettings() {
+  if (!fs.existsSync(settingsPath)) return {};
+  const stat = fs.lstatSync(settingsPath);
+  if (!stat.isFile() || stat.isSymbolicLink()) fail("settings.json must be a regular file");
+  let settings;
+  try {
+    settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+  } catch {
+    fail("settings.json is not valid JSON");
+  }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) fail("settings.json must contain a JSON object");
+  return settings;
+}
+
+function isPackageSource(source, requiredPackage) {
+  return typeof source === "string" && (source === requiredPackage.source || (source.startsWith(`${requiredPackage.source}@`) && source.length > requiredPackage.source.length + 1));
+}
+
+function hasPackageDeclaration(settings, requiredPackage) {
+  return Array.isArray(settings.packages) && settings.packages.some((entry) => {
+    if (isPackageSource(entry, requiredPackage)) return true;
+    return entry && typeof entry === "object" && !Array.isArray(entry) && isPackageSource(entry.source, requiredPackage);
+  });
+}
+
+function hasManagedPackageInstall(requiredPackage) {
+  const manifestPath = path.join(agentDir, "npm", "node_modules", requiredPackage.name, "package.json");
+  try {
+    const stat = fs.lstatSync(manifestPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) return false;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    return manifest && manifest.name === requiredPackage.name;
+  } catch {
+    return false;
+  }
+}
+
+function installPackage(requiredPackage) {
+  const result = spawnSync("pi", ["install", requiredPackage.source], {
+    env: process.env,
+    stdio: "ignore",
+  });
+  if (result.error || result.status !== 0) fail(`the official Pi package install command failed for ${requiredPackage.name}`);
+}
+
+function ensureBuiltinMcpDisabled(settings) {
+  if (settings.extensions !== undefined && !Array.isArray(settings.extensions)) fail("settings.json extensions must be an array");
+  const extensions = settings.extensions || [];
+  const nextExtensions = extensions.filter((entry) => entry !== disabledBuiltin);
+  nextExtensions.push(disabledBuiltin);
+  const unchanged = extensions.length === nextExtensions.length && extensions.every((entry, index) => entry === nextExtensions[index]);
+  if (!unchanged) settings.extensions = nextExtensions;
+  return !unchanged;
+}
+
+function writeSettingsAtomically(settings) {
+  const temporaryPath = path.join(agentDir, `.settings.json.${process.pid}.${Date.now()}.tmp`);
+  let descriptor;
+  try {
+    descriptor = fs.openSync(temporaryPath, "wx", 0o600);
+    fs.writeFileSync(descriptor, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+    fs.fsyncSync(descriptor);
+    fs.closeSync(descriptor);
+    descriptor = undefined;
+    fs.renameSync(temporaryPath, settingsPath);
+    fs.chmodSync(settingsPath, 0o600);
+    const directoryDescriptor = fs.openSync(agentDir, "r");
+    try {
+      fs.fsyncSync(directoryDescriptor);
+    } finally {
+      fs.closeSync(directoryDescriptor);
+    }
+  } catch {
+    if (descriptor !== undefined) fs.closeSync(descriptor);
+    try {
+      fs.unlinkSync(temporaryPath);
+    } catch {}
+    fail("could not update settings.json atomically");
+  }
+}
+
+if (typeof process.getuid === "function" && process.getuid() === 0) fail("must run as a non-root user");
+ensurePrivateDirectory(piHome);
+ensurePrivateDirectory(agentDir);
+
+let settings = readSettings();
+let packageRepaired = false;
+for (const requiredPackage of requiredPackages) {
+  if (!hasPackageDeclaration(settings, requiredPackage) || !hasManagedPackageInstall(requiredPackage)) {
+    installPackage(requiredPackage);
+    packageRepaired = true;
+    settings = readSettings();
+  }
+}
+for (const requiredPackage of requiredPackages) {
+  if (!hasPackageDeclaration(settings, requiredPackage) || !hasManagedPackageInstall(requiredPackage)) {
+    fail(`${requiredPackage.name} is not fully installed`);
+  }
+}
+
+if (ensureBuiltinMcpDisabled(settings) || packageRepaired) writeSettingsAtomically(settings);
+else if (fs.existsSync(settingsPath)) fs.chmodSync(settingsPath, 0o600);

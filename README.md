@@ -1,0 +1,121 @@
+# Docker Pi Runtime
+
+This image provides Pi on the latest Ubuntu LTS with the official Node.js LTS distribution, a private X11 desktop, VNC access, Google Chrome, Ubuntu desktop fonts, and packaged Pi extensions. `/home/node/.pi` is declared as persistent storage so authentication, settings, sessions, and managed packages can survive container replacement.
+
+The runtime combines the floating `ubuntu:latest` base with the complete `/usr/local` distribution from the floating official `node:lts-slim` image; Ubuntu's `nodejs` and `npm` packages are not installed. Because both aliases intentionally track upstream, use `--pull` whenever rebuilding.
+
+Ubuntu's default English desktop font packages are installed explicitly, Fontconfig applies deterministic RGB slight hinting through `config/99-ubuntu-rendering.conf`, and LXTerminal uses `Ubuntu Mono 11`.
+
+## Build
+
+```sh
+docker build --pull -t docker-pi-runtime:local .
+```
+
+The browser is Google Chrome stable installed without a package version pin from Google's signed apt repository. The image preserves the `chromium` command and `chromium.desktop` MIME integration through repository-managed wrapper and desktop files, always enables renderer accessibility, and does not disable Chrome's sandbox. The upstream repository currently provides `amd64` and `arm64` packages; builds fail with a clear error for other `TARGETARCH` values.
+
+## Persistent Pi home
+
+Create a named volume:
+
+```sh
+docker volume create docker-pi-runtime-home
+```
+
+Initialize it before running Pi. The init command preserves existing settings, ensures `pi-mcp-adapter` and `pi-schedule-prompt` are installed, and disables Pi's built-in MCP implementation so only the adapter owns `/mcp`.
+
+```sh
+docker run --rm \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  --mount type=volume,src=docker-pi-runtime-home,dst=/home/node/.pi \
+  --entrypoint /usr/bin/tini \
+  docker-pi-runtime:local -- /usr/local/bin/pi-init
+```
+
+## Interactive CLI
+
+```sh
+docker run --rm -it \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  --mount type=volume,src=docker-pi-runtime-home,dst=/home/node/.pi \
+  --mount type=bind,src="$PWD",dst=/workspace \
+  --entrypoint /usr/bin/tini \
+  docker-pi-runtime:local -- pi
+```
+
+## Bind-mounted Pi home
+
+A host directory can replace the named volume. It must contain the complete Pi home and be writable by container UID/GID 1000. Run the same init command against the bind mount before starting Pi.
+
+```sh
+docker run --rm \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  --mount type=bind,src=/absolute/path/to/.pi,dst=/home/node/.pi \
+  --entrypoint /usr/bin/tini \
+  docker-pi-runtime:local -- /usr/local/bin/pi-init
+```
+
+## Graphical desktop
+
+Create a TigerVNC password file outside the repository. It must be owned by UID/GID 1000, have mode `0600` or `0400`, and contain the 8- or 16-byte format produced by `tigervncpasswd`.
+
+```sh
+install -d -m 0700 "$HOME/.config/tigervnc"
+tigervncpasswd "$HOME/.config/tigervnc/docker-pi-runtime.passwd"
+chmod 0600 "$HOME/.config/tigervnc/docker-pi-runtime.passwd"
+```
+
+Start the desktop after initializing the Pi home:
+
+```sh
+docker run --rm -d \
+  --name docker-pi-runtime \
+  --network bridge \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  -e PI_VIEWER=tcp \
+  -p 127.0.0.1:5900:5900 \
+  --mount type=volume,src=docker-pi-runtime-home,dst=/home/node/.pi \
+  --mount type=bind,src="$PWD",dst=/workspace \
+  --mount type=bind,src="$HOME/.config/tigervnc/docker-pi-runtime.passwd",dst=/run/pi-vnc-passwd,readonly \
+  docker-pi-runtime:local
+```
+
+Connect with a TLS-capable VNC client:
+
+```sh
+xtigervncviewer -SecurityTypes TLSVnc 127.0.0.1::5900
+```
+
+Stop the desktop:
+
+```sh
+docker stop docker-pi-runtime
+```
+
+A host security profile that blocks Chrome's user-namespace or setuid sandbox operations can prevent browser startup. Correct the host seccomp policy rather than adding `--no-sandbox`.
+
+## Initialization behavior
+
+`scripts/pi-init` reads `~/.pi/agent/settings.json` without printing it, preserves unrelated keys and entries, adds exactly one trailing `-builtin:mcp` entry, and writes semantic changes by atomic rename with private permissions. It invokes official `pi install` commands only when a required declaration or managed installation is missing.
+
+## Published images
+
+The GitHub Actions workflow publishes `linux/amd64` and `linux/arm64` images to `ghcr.io/nixknight/docker-pi-runtime`. Every image is tagged only with the seven-character Git commit SHA that produced it.
+
+```sh
+docker pull ghcr.io/nixknight/docker-pi-runtime:<short-sha>
+```
+
+## References
+
+- [Docker Official Node.js image variants](https://github.com/nodejs/docker-node#image-variants)
+- [Ubuntu 26.04 LTS releases](https://releases.ubuntu.com/26.04/)
+- [Ubuntu Chromium Snap transition](https://packages.ubuntu.com/resolute/chromium-browser)
+- [Google Linux software repositories](https://www.google.com/linuxrepositories/)
+- [Pi package installation and management](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md#install-and-manage-packages)
+- [Pi resource settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#resources)
+- [pi-schedule-prompt installation](https://github.com/tintinweb/pi-schedule-prompt#install)
