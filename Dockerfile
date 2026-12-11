@@ -5,16 +5,20 @@ WORKDIR /opt/pi-runtime
 USER node
 RUN npm install --registry=https://registry.npmjs.org --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier \
       @earendil-works/pi-coding-agent \
+      @agent-sh/computer-use-linux \
       @juicesharp/rpiv-advisor @juicesharp/rpiv-web-tools \
       @tintinweb/pi-subagents @tintinweb/pi-tasks \
       pi-mcp-adapter pi-slate \
-    && node_modules/.bin/pi --version >/dev/null
+    && node node_modules/@agent-sh/computer-use-linux/npm/install.js \
+    && node_modules/.bin/pi --version >/dev/null \
+    && node_modules/.bin/computer-use-linux --help >/dev/null
 
 FROM node:slim
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates dbus-x11 fonts-dejavu-mono libglib2.0-bin lxterminal openbox ripgrep \
-      tigervnc-standalone-server tini util-linux wmctrl x11-utils \
+      at-spi2-core ca-certificates chromium dbus-x11 fonts-dejavu-mono libfile-mimeinfo-perl \
+      libglib2.0-bin lxterminal openbox ripgrep tigervnc-standalone-server tini util-linux \
+      wmctrl x11-utils xdg-utils xdotool \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -m 0700 -o node -g node /home/node/.config /home/node/.pi /home/node/.pi/agent \
     && install -d -o node -g node /workspace \
@@ -36,6 +40,24 @@ for (const name of Object.keys(require(`${runtime}/package.json`).dependencies))
   symlinkSync(pkg, link, 'dir');
 }
 PI_NPM_LINKS
+
+# Openbox uses the generic XDG MIME defaults for URI and HTML dispatch.
+COPY --chown=node:node --chmod=0600 <<'MIMEAPPS' /home/node/.config/mimeapps.list
+[Default Applications]
+x-scheme-handler/http=chromium.desktop;
+x-scheme-handler/https=chromium.desktop;
+text/html=chromium.desktop;
+application/xhtml+xml=chromium.desktop;
+
+# Debian's Chromium launcher does not declare the standard XHTML MIME type.
+[Added Associations]
+application/xhtml+xml=chromium.desktop;
+MIMEAPPS
+
+# Expose Chromium page controls to Computer Use on the private AT-SPI bus.
+COPY --chmod=0644 <<'CHROMIUM' /etc/chromium.d/pi-desktop
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --force-renderer-accessibility"
+CHROMIUM
 
 ENV PATH=/opt/pi-bin:/opt/pi-runtime/node_modules/.bin:$PATH \
     HOME=/home/node \
@@ -132,8 +154,11 @@ umask 077
 fail() { printf 'pi-desktop: %s\n' "$*" >&2; exit 1; }
 
 [[ $EUID -ne 0 && $# -gt 0 ]] || fail 'non-root user and a terminal command are required'
-unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS AT_SPI_BUS_ADDRESS WAYLAND_DISPLAY
-export DISPLAY=:17 XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 XDG_RUNTIME_DIR=/tmp/pi-desktop NO_AT_BRIDGE=1
+unset DBUS_SESSION_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS AT_SPI_BUS_ADDRESS NO_AT_BRIDGE WAYLAND_DISPLAY
+unset COMPUTER_USE_LINUX_ENABLE_SHELL COMPUTER_USE_LINUX_FORCE_YDOTOOL_KEYBOARD COMPUTER_USE_LINUX_FORCE_YDOTOOL_POINTER
+unset COMPUTER_USE_LINUX_FORCE_PORTAL_KEYBOARD COMPUTER_USE_LINUX_FORCE_PORTAL_POINTER PIXELFLUX_CU PIXELFLUX_CU_TOKEN
+export DISPLAY=:17 XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 XDG_RUNTIME_DIR=/tmp/pi-desktop
+export COMPUTER_USE_LINUX_SCREENSHOT_BACKEND=x11 COMPUTER_USE_LINUX_FORCE_XDOTOOL_KEYBOARD=1 COMPUTER_USE_LINUX_INDICATOR=0
 mkdir -m 0700 -- "$XDG_RUNTIME_DIR" || fail 'cannot create the private runtime directory; recreate the container if it was uncleanly stopped'
 export XAUTHORITY="$XDG_RUNTIME_DIR/Xauthority"
 children=()
@@ -229,6 +254,12 @@ bus_pid=$!
 children+=("$bus_pid")
 ready "$bus_pid" 'private D-Bus did not become ready' gdbus call --session --dest org.freedesktop.DBus \
     --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.ListNames
+# Enable GTK accessibility before any terminal or browser starts.
+timeout 10s gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+    --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled '<true>' >/dev/null
+timeout 10s gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+    --method org.a11y.Bus.GetAddress >/dev/null
+printf '%s\n' "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/session-bus"
 
 openbox &
 wm_pid=$!
