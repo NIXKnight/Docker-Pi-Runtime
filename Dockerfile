@@ -5,6 +5,9 @@ WORKDIR /opt/pi-runtime
 USER node
 RUN npm install --registry=https://registry.npmjs.org --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier \
       @earendil-works/pi-coding-agent \
+      @juicesharp/rpiv-advisor @juicesharp/rpiv-web-tools \
+      @tintinweb/pi-subagents @tintinweb/pi-tasks \
+      pi-mcp-adapter pi-slate \
     && node_modules/.bin/pi --version >/dev/null
 
 FROM node:slim
@@ -18,13 +21,108 @@ RUN apt-get update \
     && install -d -m 1777 /tmp/.X11-unix
 
 COPY --from=packages --chown=0:0 /opt/pi-runtime/ /opt/pi-runtime/
+# Let configured npm package declarations resolve to the baked package while keeping user settings writable.
+RUN node <<'PI_NPM_LINKS'
+const { execFileSync } = require('node:child_process');
+const { mkdirSync, symlinkSync } = require('node:fs');
+const { dirname, join } = require('node:path');
+const runtime = '/opt/pi-runtime';
+const globalRoot = execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
+for (const name of Object.keys(require(`${runtime}/package.json`).dependencies)) {
+  const pkg = join(runtime, 'node_modules', name);
+  if (!require(`${pkg}/package.json`).pi?.extensions?.length) continue;
+  const link = join(globalRoot, name);
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(pkg, link, 'dir');
+}
+PI_NPM_LINKS
 
-ENV PATH=/opt/pi-runtime/node_modules/.bin:$PATH \
+ENV PATH=/opt/pi-bin:/opt/pi-runtime/node_modules/.bin:$PATH \
     HOME=/home/node \
     PI_CODING_AGENT_DIR=/home/node/.pi/agent \
     PI_OFFLINE=1 \
     PI_VIEWER=0 \
     LANG=C.UTF-8
+
+# The mount over ~/.pi must not hide baked packages. Load each package by its manifest while
+# preserving explicit user/project declarations, exclusions, and built-in MCP selection.
+COPY --chmod=0755 <<'PI_WRAPPER' /opt/pi-bin/pi
+#!/usr/bin/env node
+const { readFileSync, realpathSync } = require('node:fs');
+const { homedir } = require('node:os');
+const { basename, join, matchesGlob, posix, relative, resolve } = require('node:path');
+const runtime = '/opt/pi-runtime';
+const cli = `${runtime}/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`;
+const args = process.argv.slice(2);
+const defaults = [];
+const env = process.env;
+const run = () => process.execve(process.execPath, [process.execPath, cli, ...defaults, ...args], env);
+const expand = path => path === '~' ? homedir() : path.replace(/^~\//, `${homedir()}/`);
+const array = value => Array.isArray(value) ? value : [];
+const settings = dir => {
+  try { return JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8').replace(/^\uFEFF/, '')) ?? {}; }
+  catch { return {}; } // Pi owns settings diagnostics; do not echo settings or parse errors.
+};
+const flags = [];
+const explicit = [];
+let first;
+let agent = env.PI_CODING_AGENT_DIR || join(homedir(), '.pi/agent');
+for (let i = 0; i < args.length && args[i] !== '--'; i++) {
+  const arg = args[i];
+  if (arg === '--agent-dir') {
+    if (!args[i + 1]) run(); // Keep Pi's error for the missing value.
+    agent = args[++i];
+    continue;
+  }
+  first ??= arg;
+  if (arg === '--extension' || arg === '-e') {
+    if (args[i + 1]) explicit.push(args[++i]);
+  } else {
+    flags.push(arg);
+  }
+}
+if (['auth', 'login', 'logout', 'install', 'remove', 'uninstall', 'update', 'list', 'config', 'mcp'].includes(first) ||
+    flags.some(arg => ['--no-extensions', '-ne', '--version', '-v'].includes(arg))) run();
+
+const userDir = resolve(expand(agent));
+const projectDir = resolve('.pi');
+const user = settings(userDir);
+// Let Pi decide project trust and handle any project declarations. Do not load a second copy.
+const project = flags.some(arg => arg === '-na' || arg === '--no-approve') ? {} : settings(projectDir);
+const userExtensions = array(user.extensions);
+const projectExtensions = array(project.extensions);
+const declared = (value, dir, name, pkg) => {
+  const source = typeof value === 'string' ? value : value?.source;
+  if (typeof source !== 'string') return false;
+  if (source === `npm:${name}` || source.startsWith(`npm:${name}@`)) return true;
+  if (!/^(?:\/|\.\.?\/|~\/)/.test(source)) return false;
+  try { return realpathSync(resolve(dir, expand(source))) === pkg; }
+  catch { return false; }
+};
+const excluded = (file, dir, patterns) => {
+  const exact = (sign) => patterns.some(pattern => typeof pattern === 'string' && pattern.startsWith(sign) &&
+    resolve(dir, expand(pattern.slice(1))) === file);
+  return exact('-') || (!exact('+') && patterns.some(pattern => typeof pattern === 'string' && pattern.startsWith('!') &&
+    [file, relative(dir, file), basename(file)].some(path => matchesGlob(path, pattern.slice(1)))));
+};
+for (const name of Object.keys(require(`${runtime}/package.json`).dependencies)) {
+  const pkg = `${runtime}/node_modules/${name}`;
+  const entries = require(`${pkg}/package.json`).pi?.extensions;
+  if (!entries?.length) continue;
+  // Avoid a second MCP backend unless the mounted profile explicitly disables Pi's built-in MCP.
+  if (name === 'pi-mcp-adapter' && (!userExtensions.includes('-builtin:mcp') ||
+      projectExtensions.includes('+builtin:mcp') || explicit.includes('builtin:mcp') || flags.includes('--no-mcp'))) continue;
+  if (array(user.packages).some(value => declared(value, userDir, name, pkg)) ||
+      array(project.packages).some(value => declared(value, projectDir, name, pkg)) ||
+      explicit.some(value => declared(value, process.cwd(), name, pkg))) continue;
+  if (entries.some(entry => {
+    const file = posix.resolve(pkg, entry);
+    return excluded(file, userDir, userExtensions) || excluded(file, projectDir, projectExtensions);
+  })) continue;
+  defaults.push('--extension', pkg);
+}
+run();
+PI_WRAPPER
 
 COPY --chmod=0755 <<'LAUNCHER' /usr/local/bin/pi-desktop
 #!/bin/bash
