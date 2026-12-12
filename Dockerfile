@@ -51,7 +51,7 @@ COPY --from=chrome-repository /usr/share/keyrings/google-chrome.asc /usr/share/k
 COPY --chmod=0644 config/google-chrome.sources /etc/apt/sources.list.d/google-chrome.sources
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      at-spi2-core ca-certificates dbus-x11 google-chrome-stable libfile-mimeinfo-perl \
+      at-spi2-core ca-certificates dbus-x11 fd-find google-chrome-stable libfile-mimeinfo-perl \
       libglib2.0-bin lxterminal openbox ripgrep tigervnc-standalone-server tini util-linux \
       wmctrl x11-utils xdg-utils xdotool \
       fontconfig fontconfig-config fonts-dejavu-core fonts-dejavu-mono fonts-droid-fallback \
@@ -59,6 +59,7 @@ RUN apt-get update \
       fonts-noto-core fonts-noto-mono fonts-ubuntu fonts-urw-base35 xfonts-base \
       xfonts-encodings xfonts-utils \
     && rm -rf /var/lib/apt/lists/* \
+    && ln -sTf /usr/bin/fdfind /usr/local/bin/fd \
     && install -d -m 0700 -o node -g node /home/node/.config /home/node/.config/lxterminal \
       /home/node/.pi /home/node/.pi/agent \
     && install -d -o node -g node /workspace \
