@@ -126,7 +126,7 @@ A host security profile that blocks Chrome's user-namespace or setuid sandbox op
 
 ## Published images
 
-The GitHub Actions workflow publishes `linux/amd64` and `linux/arm64` images to `ghcr.io/nixknight/docker-pi-runtime`. Every image is tagged only with the seven-character Git commit SHA that produced it.
+The GitHub Actions workflow publishes `linux/amd64` images to `ghcr.io/nixknight/docker-pi-runtime`. Every image is tagged only with the seven-character Git commit SHA that produced it.
 
 ```sh
 docker pull ghcr.io/nixknight/docker-pi-runtime:<short-sha>
