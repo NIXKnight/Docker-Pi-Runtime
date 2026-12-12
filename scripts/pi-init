@@ -6,6 +6,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const requiredPackages = [
+  { name: "pi-hindsight", source: "npm:pi-hindsight" },
   { name: "pi-mcp-adapter", source: "npm:pi-mcp-adapter" },
   { name: "pi-schedule-prompt", source: "npm:pi-schedule-prompt" },
 ];

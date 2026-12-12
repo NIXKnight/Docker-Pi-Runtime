@@ -40,7 +40,7 @@ RUN npm install --registry=https://registry.npmjs.org --omit=dev --ignore-script
       @agent-sh/computer-use-linux \
       @juicesharp/rpiv-advisor @juicesharp/rpiv-web-tools \
       @tintinweb/pi-subagents @tintinweb/pi-tasks \
-      pi-mcp-adapter pi-schedule-prompt pi-slate; \
+      pi-hindsight pi-mcp-adapter pi-schedule-prompt pi-slate; \
     do node_modules/.bin/pi install "npm:$package"; done \
     && node_modules/.bin/pi --version >/dev/null \
     && /home/node/.pi/agent/npm/node_modules/.bin/computer-use-linux --help >/dev/null \

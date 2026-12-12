@@ -22,7 +22,7 @@ Create a named volume:
 docker volume create docker-pi-runtime-home
 ```
 
-Initialize it before running Pi. The init command preserves existing settings, ensures `pi-mcp-adapter` and `pi-schedule-prompt` are installed, and disables Pi's built-in MCP implementation so only the adapter owns `/mcp`.
+Initialize it before running Pi. The init command preserves existing settings, ensures `pi-hindsight`, `pi-mcp-adapter`, and `pi-schedule-prompt` are installed, and disables Pi's built-in MCP implementation so only the adapter owns `/mcp`.
 
 ```sh
 docker run --rm \
@@ -32,6 +32,28 @@ docker run --rm \
   --entrypoint /usr/bin/tini \
   docker-pi-runtime:local -- /usr/local/bin/pi-init
 ```
+
+## Conversational Hindsight memory
+
+`pi-hindsight` is installed as an unpinned Pi package and persists with `/home/node/.pi`. Its Hindsight backend is external and separate from this image; this repository does not run or configure a backend service.
+
+For one global conversational bank rather than repository-oriented project banks, runtime-mount a private `~/.hindsight/config` file containing the plugin's `api_url` setting at `/home/node/.hindsight/config`, pass any required credential through `HINDSIGHT_API_KEY`, set the bank with `HINDSIGHT_BANK_ID`, and set `HINDSIGHT_SCOPING=global`. Pass environment variables by name so Docker reads their values from the launching environment instead of placing values in the command line or image:
+
+```sh
+docker run --rm -it \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges \
+  --mount type=volume,src=docker-pi-runtime-home,dst=/home/node/.pi \
+  --mount type=bind,src="$HOME/.config/pi-hindsight/config",dst=/home/node/.hindsight/config,readonly \
+  --mount type=bind,src="$PWD",dst=/workspace \
+  -e HINDSIGHT_API_KEY \
+  -e HINDSIGHT_BANK_ID \
+  -e HINDSIGHT_SCOPING=global \
+  --entrypoint /usr/bin/tini \
+  docker-pi-runtime:local -- pi
+```
+
+The mounted config file is required because `pi-hindsight` reads the backend address from `api_url`; keep the file private and inject its actual value only at runtime. `HINDSIGHT_API_KEY` is needed only when required by the external backend. With `HINDSIGHT_SCOPING=global`, the `HINDSIGHT_BANK_ID` bank is the primary recall and retain target for every working directory. Without `~/.hindsight/config`, the extension loads but remains dormant, marks itself as not configured when a prompt starts, and skips recall and retain.
 
 ## Interactive CLI
 
@@ -119,3 +141,4 @@ docker pull ghcr.io/nixknight/docker-pi-runtime:<short-sha>
 - [Pi package installation and management](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md#install-and-manage-packages)
 - [Pi resource settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#resources)
 - [pi-schedule-prompt installation](https://github.com/tintinweb/pi-schedule-prompt#install)
+- [pi-hindsight installation and configuration](https://github.com/anh-chu/pi-hindsight#readme)
