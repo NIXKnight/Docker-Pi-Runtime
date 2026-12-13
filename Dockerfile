@@ -58,8 +58,9 @@ RUN apt-get update \
       fonts-liberation fonts-liberation-sans-narrow fonts-noto-cjk fonts-noto-color-emoji \
       fonts-noto-core fonts-noto-mono fonts-ubuntu fonts-urw-base35 xfonts-base \
       xfonts-encodings xfonts-utils \
-      sqlite3 \
+      python3 python3-yaml sqlite3 \
     && rm -rf /var/lib/apt/lists/* \
+    && python3 -I -B -c 'import sqlite3, sys, yaml; from yaml import SafeLoader; assert sys.version_info >= (3, 9); connection = sqlite3.connect(":memory:"); assert connection.execute("SELECT 1").fetchone() == (1,); connection.close(); assert yaml.load("ready: true", Loader=SafeLoader) == {"ready": True}' \
     && ln -sTf /usr/bin/fdfind /usr/local/bin/fd \
     && install -d -m 0700 -o node -g node /home/node/.config /home/node/.config/lxterminal \
       /home/node/.pi /home/node/.pi/agent \

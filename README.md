@@ -1,6 +1,6 @@
 # Docker Pi Runtime
 
-This image provides Pi on the latest Ubuntu LTS with the official Node.js LTS distribution, a private X11 desktop, VNC access, Google Chrome, Ubuntu desktop fonts, and packaged Pi extensions. `/home/node/.pi` is declared as persistent storage so authentication, settings, sessions, and managed packages can survive container replacement.
+This image provides Pi on the latest Ubuntu LTS with the official Node.js LTS distribution, a private X11 desktop, VNC access, Google Chrome, Ubuntu desktop fonts, and packaged Pi extensions. The runtime also includes Ubuntu's Python 3 distribution with the standard-library `sqlite3` module, the `python3-yaml` package, and the SQLite CLI for repository workflows. `/home/node/.pi` is declared as persistent storage so authentication, settings, sessions, and managed packages can survive container replacement.
 
 The runtime combines the floating `ubuntu:latest` base with the complete `/usr/local` distribution from the floating official `node:lts-slim` image; Ubuntu's `nodejs` and `npm` packages are not installed. Because both aliases intentionally track upstream, use `--pull` whenever rebuilding.
 
