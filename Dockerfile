@@ -58,6 +58,7 @@ RUN apt-get update \
       fonts-liberation fonts-liberation-sans-narrow fonts-noto-cjk fonts-noto-color-emoji \
       fonts-noto-core fonts-noto-mono fonts-ubuntu fonts-urw-base35 xfonts-base \
       xfonts-encodings xfonts-utils \
+      sqlite3 \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sTf /usr/bin/fdfind /usr/local/bin/fd \
     && install -d -m 0700 -o node -g node /home/node/.config /home/node/.config/lxterminal \
@@ -66,7 +67,12 @@ RUN apt-get update \
     && install -d -m 1777 /tmp/.X11-unix
 
 COPY --from=packages --chown=0:0 /opt/pi-runtime/ /opt/pi-runtime/
-COPY --from=packages --chown=node:node /home/node/.pi/ /home/node/.pi/
+COPY --from=packages --chown=1000:1000 /home/node/.pi/ /home/node/.pi/
+RUN chown 1000:1000 /home/node /home/node/.config /home/node/.config/lxterminal \
+      /home/node/.pi /home/node/.pi/agent \
+    && chmod 0755 /home/node \
+    && chmod 0700 /home/node/.config /home/node/.config/lxterminal /home/node/.pi /home/node/.pi/agent \
+    && chmod 0600 /home/node/.pi/agent/settings.json
 
 # Apply the requested deterministic Ubuntu desktop rendering defaults after package rules.
 COPY --chmod=0644 config/99-ubuntu-rendering.conf /etc/fonts/conf.d/99-ubuntu-rendering.conf
