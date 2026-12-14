@@ -5,10 +5,17 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
+const schedulerCommit = "567e0e15a1c895462690b5e9611b91451eceffc3";
 const requiredPackages = [
   { name: "pi-hindsight", source: "npm:pi-hindsight" },
   { name: "pi-mcp-adapter", source: "npm:pi-mcp-adapter" },
-  { name: "pi-schedule-prompt", source: "npm:pi-schedule-prompt" },
+  {
+    name: "pi-schedule-prompt",
+    source: `git:github.com/NIXKnight/pi-schedule-prompt@${schedulerCommit}`,
+    gitPath: "github.com/NIXKnight/pi-schedule-prompt",
+    commit: schedulerCommit,
+    replaces: ["npm:pi-schedule-prompt", "git:github.com/NIXKnight/pi-schedule-prompt"],
+  },
 ];
 const disabledBuiltin = "-builtin:mcp";
 const agentDir = path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"));
@@ -43,8 +50,35 @@ function readSettings() {
   return settings;
 }
 
+function matchesSource(source, base) {
+  return typeof source === "string" && (source === base || (source.startsWith(`${base}@`) && source.length > base.length + 1));
+}
+
 function isPackageSource(source, requiredPackage) {
-  return typeof source === "string" && (source === requiredPackage.source || (source.startsWith(`${requiredPackage.source}@`) && source.length > requiredPackage.source.length + 1));
+  return requiredPackage.commit ? source === requiredPackage.source : matchesSource(source, requiredPackage.source);
+}
+
+function migratePackageDeclarations(settings) {
+  if (settings.packages === undefined) return false;
+  if (!Array.isArray(settings.packages)) fail("settings.json packages must be an array");
+  let changed = false;
+  for (const requiredPackage of requiredPackages) {
+    if (!requiredPackage.replaces) continue;
+    let seen = false;
+    settings.packages = settings.packages.flatMap((entry) => {
+      const source = typeof entry === "string" ? entry : entry?.source;
+      if (!isPackageSource(source, requiredPackage) && !requiredPackage.replaces.some((base) => matchesSource(source, base))) return [entry];
+      if (seen) {
+        changed = true;
+        return [];
+      }
+      seen = true;
+      if (source === requiredPackage.source) return [entry];
+      changed = true;
+      return [typeof entry === "string" ? requiredPackage.source : { ...entry, source: requiredPackage.source }];
+    });
+  }
+  return changed;
 }
 
 function hasPackageDeclaration(settings, requiredPackage) {
@@ -55,12 +89,21 @@ function hasPackageDeclaration(settings, requiredPackage) {
 }
 
 function hasManagedPackageInstall(requiredPackage) {
-  const manifestPath = path.join(agentDir, "npm", "node_modules", requiredPackage.name, "package.json");
+  const packageDir = requiredPackage.gitPath
+    ? path.join(agentDir, "git", requiredPackage.gitPath)
+    : path.join(agentDir, "npm", "node_modules", requiredPackage.name);
+  const manifestPath = path.join(packageDir, "package.json");
   try {
     const stat = fs.lstatSync(manifestPath);
     if (!stat.isFile() || stat.isSymbolicLink()) return false;
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    return manifest && manifest.name === requiredPackage.name;
+    if (!manifest || manifest.name !== requiredPackage.name) return false;
+    if (!requiredPackage.commit) return true;
+    const result = spawnSync("git", ["-C", packageDir, "rev-parse", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return !result.error && result.status === 0 && result.stdout.trim() === requiredPackage.commit;
   } catch {
     return false;
   }
@@ -115,6 +158,8 @@ ensurePrivateDirectory(piHome);
 ensurePrivateDirectory(agentDir);
 
 let settings = readSettings();
+// Remove active legacy sources before installation; cached npm files need not be deleted.
+if (migratePackageDeclarations(settings)) writeSettingsAtomically(settings);
 let packageRepaired = false;
 for (const requiredPackage of requiredPackages) {
   if (!hasPackageDeclaration(settings, requiredPackage) || !hasManagedPackageInstall(requiredPackage)) {

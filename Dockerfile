@@ -4,7 +4,7 @@ FROM node:lts-slim AS node-distribution
 FROM ubuntu:latest AS ubuntu-node-base
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates libatomic1 libstdc++6 \
+      ca-certificates git libatomic1 libstdc++6 \
     && rm -rf /var/lib/apt/lists/* \
     && usermod --login node --home /home/node --move-home ubuntu \
     && groupmod --new-name node ubuntu
@@ -35,14 +35,16 @@ USER node
 ENV HOME=/home/node \
     PI_CODING_AGENT_DIR=/home/node/.pi/agent
 RUN npm install --registry=https://registry.npmjs.org --omit=dev --ignore-scripts --no-audit --no-fund --no-update-notifier \
-      @earendil-works/pi-coding-agent \
+      @earendil-works/pi-coding-agent@1.10.0 \
     && for package in \
       @agent-sh/computer-use-linux \
       @juicesharp/rpiv-advisor @juicesharp/rpiv-web-tools \
       @tintinweb/pi-subagents @tintinweb/pi-tasks \
-      pi-hindsight pi-mcp-adapter pi-schedule-prompt pi-slate; \
+      pi-hindsight pi-mcp-adapter pi-slate; \
     do node_modules/.bin/pi install "npm:$package"; done \
-    && node_modules/.bin/pi --version >/dev/null \
+    && node_modules/.bin/pi install git:github.com/NIXKnight/pi-schedule-prompt@567e0e15a1c895462690b5e9611b91451eceffc3 \
+    && test "$(git -C /home/node/.pi/agent/git/github.com/NIXKnight/pi-schedule-prompt rev-parse HEAD)" = 567e0e15a1c895462690b5e9611b91451eceffc3 \
+    && test "$(node_modules/.bin/pi --version)" = 1.10.0 \
     && /home/node/.pi/agent/npm/node_modules/.bin/computer-use-linux --help >/dev/null \
     && chmod 0700 /home/node/.pi /home/node/.pi/agent
 

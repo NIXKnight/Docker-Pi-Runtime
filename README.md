@@ -1,6 +1,6 @@
 # Docker Pi Runtime
 
-This image provides Pi on the latest Ubuntu LTS with the official Node.js LTS distribution, a private X11 desktop, VNC access, Google Chrome, Ubuntu desktop fonts, and packaged Pi extensions. The runtime also includes Ubuntu's Python 3 distribution with the standard-library `sqlite3` module, the `python3-yaml` package, and the SQLite CLI for repository workflows. `/home/node/.pi` is declared as persistent storage so authentication, settings, sessions, and managed packages can survive container replacement.
+This image provides Pi 1.10.0 on the latest Ubuntu LTS with the official Node.js LTS distribution, a private X11 desktop, VNC access, Google Chrome, Ubuntu desktop fonts, and packaged Pi extensions. The runtime also includes Ubuntu's Python 3 distribution with the standard-library `sqlite3` module, the `python3-yaml` package, and the SQLite CLI for repository workflows. `/home/node/.pi` is declared as persistent storage so authentication, settings, sessions, and managed packages can survive container replacement.
 
 The runtime combines the floating `ubuntu:latest` base with the complete `/usr/local` distribution from the floating official `node:lts-slim` image; Ubuntu's `nodejs` and `npm` packages are not installed. Because both aliases intentionally track upstream, use `--pull` whenever rebuilding.
 
@@ -122,7 +122,11 @@ A host security profile that blocks Chrome's user-namespace or setuid sandbox op
 
 ## Initialization behavior
 
-`scripts/pi-init` reads `~/.pi/agent/settings.json` without printing it, preserves unrelated keys and entries, adds exactly one trailing `-builtin:mcp` entry, and writes semantic changes by atomic rename with private permissions. It invokes official `pi install` commands only when a required declaration or managed installation is missing.
+`scripts/pi-init` reads `~/.pi/agent/settings.json` without printing it, preserves unrelated keys and entries, adds exactly one trailing `-builtin:mcp` entry, and writes semantic changes by atomic rename with private permissions. It invokes official `pi install` commands only when a required declaration or managed installation is missing or the managed Git checkout has the wrong commit.
+
+The scheduler source is `git:github.com/NIXKnight/pi-schedule-prompt@567e0e15a1c895462690b5e9611b91451eceffc3`, installed at `/home/node/.pi/agent/git/github.com/NIXKnight/pi-schedule-prompt`. Initialization replaces legacy `npm:pi-schedule-prompt` declarations, including versioned and object entries, with this pinned source and collapses duplicate managed scheduler declarations while preserving the first entry's resource filters. Inactive npm cache files may remain; they are not declarations. Git is available in both build and runtime stages so existing Pi homes can install the configured Git package.
+
+An existing volume hides the image's bundled Pi home. A read-only settings bind also overrides the bundled declarations: its owner must replace the npm scheduler declaration with the exact Git source separately, and cannot use this initializer to edit that file. Check the effective declarations and Git `HEAD`; package version `0.5.1` alone does not identify the corrected scheduler. Trusted project settings or manually loaded extensions can introduce other sources. The fix retains public extension-hook timing limitations and does not establish a strict idle-only guarantee.
 
 ## Published images
 
@@ -140,5 +144,5 @@ docker pull ghcr.io/nixknight/docker-pi-runtime:<short-sha>
 - [Google Linux software repositories](https://www.google.com/linuxrepositories/)
 - [Pi package installation and management](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md#install-and-manage-packages)
 - [Pi resource settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#resources)
-- [pi-schedule-prompt installation](https://github.com/tintinweb/pi-schedule-prompt#install)
+- [Pinned pi-schedule-prompt source](https://github.com/NIXKnight/pi-schedule-prompt/tree/567e0e15a1c895462690b5e9611b91451eceffc3)
 - [pi-hindsight installation and configuration](https://github.com/anh-chu/pi-hindsight#readme)
